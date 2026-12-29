@@ -2,3 +2,4 @@
 *.tif
 __pycache__/
 .env
+data/*.graphml
