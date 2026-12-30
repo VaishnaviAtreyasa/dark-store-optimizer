@@ -1,6 +1,8 @@
 from pathlib import Path
 
 import geopandas as gpd
+import matplotlib.pyplot as plt
+import networkx as nx
 import numpy as np
 import osmnx as ox
 import pandas as pd
@@ -14,17 +16,20 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 ROADS_PATH = DATA_DIR / "roads.graphml"
 POP_RASTER_PATH = DATA_DIR / "ind_pop.tif"
 POP_CSV_PATH = DATA_DIR / "pop.csv"
+STORES_CSV_PATH = DATA_DIR / "stores.csv"
+COVERAGE_PNG_PATH = DATA_DIR / "coverage.png"
 
 CENTER = (12.91, 77.685)  # (lat, lon)
 DIST_M = 6000
 POP_RADIUS_M = 4000
 SPEED_MPS = 20 / 3.6
+CUTOFF_S = 420
 METRIC_CRS = "EPSG:32643"
 
 
 def load_or_fetch_roads():
     if ROADS_PATH.exists():
-        G = ox.load_graphml(ROADS_PATH)
+        G = ox.load_graphml(ROADS_PATH, edge_dtypes={"time": float})
     else:
         G = ox.graph_from_point(CENTER, dist=DIST_M, network_type="drive")
         for _, _, d in G.edges(data=True):
@@ -42,7 +47,7 @@ def load_or_fetch_roads():
     return G
 
 
-def extract_population(G) -> pd.DataFrame:
+def extract_population(G_proj) -> pd.DataFrame:
     center_gdf = gpd.GeoSeries(
         [Point(CENTER[1], CENTER[0])], crs="EPSG:4326"
     ).to_crs(METRIC_CRS)
@@ -67,7 +72,6 @@ def extract_population(G) -> pd.DataFrame:
         to_metric = Transformer.from_crs(src.crs, METRIC_CRS, always_xy=True)
         xs_m, ys_m = to_metric.transform(xs, ys)
 
-    G_proj = ox.project_graph(G, to_crs=METRIC_CRS)
     nodes, snap_m = ox.nearest_nodes(G_proj, xs_m, ys_m, return_dist=True)
 
     return pd.DataFrame(
@@ -81,16 +85,65 @@ def extract_population(G) -> pd.DataFrame:
     )
 
 
+def save_coverage_map(df: pd.DataFrame, stores: pd.DataFrame, pct_covered: float) -> None:
+    fig, ax = plt.subplots(figsize=(8, 8))
+    uncovered = df[~df["covered"]]
+    covered = df[df["covered"]]
+
+    ax.scatter(
+        uncovered["lon"], uncovered["lat"],
+        c="#d62728", s=10, alpha=0.8, linewidths=0, label="Uncovered",
+    )
+    ax.scatter(
+        covered["lon"], covered["lat"],
+        c="#2ca02c", s=10, alpha=0.8, linewidths=0, label="Covered",
+    )
+    ax.scatter(
+        stores["lon"], stores["lat"],
+        c="black", edgecolors="white", marker="^", s=90, linewidths=0.8,
+        zorder=5, label="Stores",
+    )
+
+    ax.set_aspect(1 / np.cos(np.radians(CENTER[0])))
+    ax.set_xlabel("Longitude")
+    ax.set_ylabel("Latitude")
+    ax.set_title(f"Store Coverage within {CUTOFF_S}s ({pct_covered:.2f}% covered)")
+    ax.legend(loc="best")
+    fig.savefig(COVERAGE_PNG_PATH, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
 def main() -> None:
     DATA_DIR.mkdir(exist_ok=True)
     G = load_or_fetch_roads()
+    G_proj = ox.project_graph(G, to_crs=METRIC_CRS)
 
-    df = extract_population(G)
+    df = extract_population(G_proj)
+
+    stores = pd.read_csv(STORES_CSV_PATH)
+    to_metric = Transformer.from_crs("EPSG:4326", METRIC_CRS, always_xy=True)
+    sx_m, sy_m = to_metric.transform(stores["lon"].to_numpy(), stores["lat"].to_numpy())
+    store_nodes = ox.nearest_nodes(G_proj, sx_m, sy_m)
+
+    travel_times = nx.multi_source_dijkstra_path_length(
+        G, set(store_nodes), cutoff=CUTOFF_S, weight="time"
+    )
+    df["covered"] = df["node"].isin(travel_times)
     df.to_csv(POP_CSV_PATH, index=False)
 
-    print(f"Total population: {df['people'].sum():.2f}")
+    total_pop = df["people"].sum()
+    covered_pop = df.loc[df["covered"], "people"].sum()
+    uncovered_pop = total_pop - covered_pop
+    pct_covered = 100 * covered_pop / total_pop
+
+    print(f"Total population: {total_pop:.2f}")
     print(f"Cells: {len(df)}")
     print(f"Cells > 300 m from road: {(df['snap_m'] > 300).sum()}")
+    print(f"People covered: {covered_pop:.2f}")
+    print(f"People uncovered: {uncovered_pop:.2f}")
+    print(f"Population covered: {pct_covered:.2f}%")
+
+    save_coverage_map(df, stores, pct_covered)
 
 
 if __name__ == "__main__":
