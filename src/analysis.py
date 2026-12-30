@@ -18,6 +18,8 @@ POP_RASTER_PATH = DATA_DIR / "ind_pop.tif"
 POP_CSV_PATH = DATA_DIR / "pop.csv"
 STORES_CSV_PATH = DATA_DIR / "stores.csv"
 COVERAGE_PNG_PATH = DATA_DIR / "coverage.png"
+BEST_CSV_PATH = DATA_DIR / "best.csv"
+BEST_PNG_PATH = DATA_DIR / "best.png"
 
 CENTER = (12.91, 77.685)  # (lat, lon)
 DIST_M = 6000
@@ -113,6 +115,78 @@ def save_coverage_map(df: pd.DataFrame, stores: pd.DataFrame, pct_covered: float
     plt.close(fig)
 
 
+def find_best_site(G, df: pd.DataFrame):
+    uncovered_df = df[~df["covered"]]
+    uncovered_by_node = uncovered_df.groupby("node")["people"].sum().to_dict()
+    candidates = sorted(uncovered_df["node"].unique())[::5]
+
+    scores = []
+    for cand in candidates:
+        reached = nx.single_source_dijkstra_path_length(
+            G, cand, cutoff=CUTOFF_S, weight="time"
+        )
+        gained = sum(uncovered_by_node.get(n, 0.0) for n in reached)
+        scores.append((gained, cand))
+
+    scores.sort(key=lambda item: item[0], reverse=True)
+    print(f"Candidates evaluated: {len(candidates)}")
+    print("Top 5 candidate sites:")
+    for rank, (gained, node) in enumerate(scores[:5], start=1):
+        lat, lon = G.nodes[node]["y"], G.nodes[node]["x"]
+        print(f"  {rank}. ({lat:.6f}, {lon:.6f}) -> +{gained:.2f} people")
+
+    best_gained, best_node = scores[0]
+    best_reached = nx.single_source_dijkstra_path_length(
+        G, best_node, cutoff=CUTOFF_S, weight="time"
+    )
+    return best_node, best_gained, best_reached
+
+
+def save_best_map(
+    df: pd.DataFrame,
+    stores: pd.DataFrame,
+    best_lat: float,
+    best_lon: float,
+    pct_before: float,
+    pct_after: float,
+) -> None:
+    fig, ax = plt.subplots(figsize=(8, 8))
+    still_uncovered = df[~df["covered"] & ~df["new"]]
+    covered = df[df["covered"]]
+    newly_covered = df[df["new"]]
+
+    ax.scatter(
+        still_uncovered["lon"], still_uncovered["lat"],
+        c="#d62728", s=10, alpha=0.8, linewidths=0, label="Uncovered",
+    )
+    ax.scatter(
+        covered["lon"], covered["lat"],
+        c="#2ca02c", s=10, alpha=0.8, linewidths=0, label="Covered",
+    )
+    ax.scatter(
+        newly_covered["lon"], newly_covered["lat"],
+        c="#ff7f0e", s=12, alpha=0.9, linewidths=0, label="Newly covered",
+    )
+    ax.scatter(
+        stores["lon"], stores["lat"],
+        c="black", edgecolors="white", marker="^", s=90, linewidths=0.8,
+        zorder=5, label="Stores",
+    )
+    ax.scatter(
+        [best_lon], [best_lat],
+        c="#1f77b4", edgecolors="white", marker="*", s=260, linewidths=0.9,
+        zorder=6, label="Best new site",
+    )
+
+    ax.set_aspect(1 / np.cos(np.radians(CENTER[0])))
+    ax.set_xlabel("Longitude")
+    ax.set_ylabel("Latitude")
+    ax.set_title(f"Best New Store Site ({pct_before:.2f}% -> {pct_after:.2f}% covered)")
+    ax.legend(loc="best")
+    fig.savefig(BEST_PNG_PATH, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
 def main() -> None:
     DATA_DIR.mkdir(exist_ok=True)
     G = load_or_fetch_roads()
@@ -129,21 +203,37 @@ def main() -> None:
         G, set(store_nodes), cutoff=CUTOFF_S, weight="time"
     )
     df["covered"] = df["node"].isin(travel_times)
-    df.to_csv(POP_CSV_PATH, index=False)
 
     total_pop = df["people"].sum()
     covered_pop = df.loc[df["covered"], "people"].sum()
     uncovered_pop = total_pop - covered_pop
-    pct_covered = 100 * covered_pop / total_pop
+    pct_before = 100 * covered_pop / total_pop
 
     print(f"Total population: {total_pop:.2f}")
     print(f"Cells: {len(df)}")
     print(f"Cells > 300 m from road: {(df['snap_m'] > 300).sum()}")
     print(f"People covered: {covered_pop:.2f}")
     print(f"People uncovered: {uncovered_pop:.2f}")
-    print(f"Population covered: {pct_covered:.2f}%")
+    print(f"Population covered: {pct_before:.2f}%")
 
-    save_coverage_map(df, stores, pct_covered)
+    save_coverage_map(df, stores, pct_before)
+
+    best_node, best_gained, best_reached = find_best_site(G, df)
+    df["new"] = (~df["covered"]) & df["node"].isin(best_reached)
+    df.to_csv(POP_CSV_PATH, index=False)
+
+    best_lat, best_lon = G.nodes[best_node]["y"], G.nodes[best_node]["x"]
+    pd.DataFrame(
+        [{"lat": best_lat, "lon": best_lon, "people_gained": best_gained}]
+    ).to_csv(BEST_CSV_PATH, index=False)
+
+    pct_after = 100 * (covered_pop + best_gained) / total_pop
+    print(f"Best site: ({best_lat:.6f}, {best_lon:.6f})")
+    print(f"People gained: {best_gained:.2f}")
+    print(f"Coverage before: {pct_before:.2f}%")
+    print(f"Coverage after: {pct_after:.2f}%")
+
+    save_best_map(df, stores, best_lat, best_lon, pct_before, pct_after)
 
 
 if __name__ == "__main__":
