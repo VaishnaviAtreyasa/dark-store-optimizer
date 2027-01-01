@@ -53,24 +53,44 @@ for row in pop.itertuples(index=False):
         stroke=False,
     ).add_to(m)
 
+m.fit_bounds(
+    [
+        [float(pop["lat"].min()), float(pop["lon"].min())],
+        [float(pop["lat"].max()), float(pop["lon"].max())],
+    ]
+)
+
 for row in stores.itertuples(index=False):
-    folium.Marker(
+    folium.CircleMarker(
         location=[row.lat, row.lon],
+        radius=7,
+        color="black",
+        fill=True,
+        fill_color="black",
+        fill_opacity=1.0,
         tooltip=row.name,
         popup=row.name,
-        icon=folium.Icon(color="black", icon="shopping-cart", prefix="fa"),
     ).add_to(m)
 
 best_lat, best_lon = float(best["lat"]), float(best["lon"])
-folium.Marker(
+folium.CircleMarker(
     location=[best_lat, best_lon],
+    radius=12,
+    color="white",
+    weight=2,
+    fill=True,
+    fill_color="#1f77b4",
+    fill_opacity=1.0,
     tooltip="Proposed: Junnasandra Road",
     popup=f"Proposed: Junnasandra Road (+{gained_pop:,.0f} people)",
-    icon=folium.Icon(color="red", icon="star"),
 ).add_to(m)
 
 st_folium(m, returned_objects=[], height=600, use_container_width=True)
 
+st.caption(
+    "Colours: green = covered, orange = newly covered, red = uncovered, "
+    "black = existing stores, blue = proposed site."
+)
 st.caption(
     "Note: Existing store locations come from Google Maps listings, delivery travel "
     "assumes a constant 20 km/h road speed (7-minute cutoff), and all results are estimates."
