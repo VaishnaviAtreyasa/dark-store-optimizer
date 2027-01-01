@@ -1,0 +1,4 @@
+speed_kmh,candidates,coverage_today_pct,best_lat,best_lon,people_gained,coverage_after_pct,dist_from_base_m
+15,223,50.27,12.911269,77.682878,33384.53,61.62,557.9
+20,149,67.49,12.90633,77.683898,43715.28,82.36,0.0
+25,100,78.11,12.908319,77.691552,41938.73,92.37,859.8
