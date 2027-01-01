@@ -43,6 +43,17 @@ Same 420 s cutoff and every-5th-uncovered-node method, varying assumed road spee
 
 ## Run locally
 
+1. Create a Python 3.13 virtual environment and install dependencies:
+
+```powershell
+py -3.13 -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+2. (Needed only to re-run `src/analysis.py`) Download the WorldPop India 2026 constrained 100 m raster from https://hub.worldpop.org/geodata/listing?id=135 and save it as `data/ind_pop.tif`.
+
+3. Run the scripts or app:
+
 ```powershell
 .venv\Scripts\python.exe src\analysis.py
 .venv\Scripts\python.exe src\sensitivity.py
